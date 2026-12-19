@@ -116,7 +116,7 @@ class Rishikesh:
 <td align="center"><b>Dec 2025</b></td>
 <td>
 
-### 📄 Published Researcher · ICVGIP 2025 Workshop, IIT Mandi
+### 📄 Published Researcher · ICVGIP 2025, IIT Mandi
 `DenseNet201` `Forgery Detection`
 - Co-authored & presented *“Benchmarking Deep Learning Approaches for Splicing Forgery Detection in Document Image Preprocessing Pipelines”*
 - **99.42% accuracy · 0.99 AUC** with DenseNet201 on CASIA 2.0
