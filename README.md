@@ -41,7 +41,7 @@ class Rishikesh:
         self.role      = "CSE Undergrad @ IIIT Vadodara (2023–2027)"
         self.focus     = ["Computer Vision", "Deep Learning", "LLM Applications", "Full-Stack"]
         self.research  = "Image Forensics • Remote Sensing (InSAR) • Medical Imaging"
-        self.published = "ICVGIP 2025 Workshop, IIT Mandi"
+        self.published = "ICVGIP 2025(Research Paper), IIT Mandi"
         self.award     = "Best Intern – IMPACT Lab, IIT Patna 🏆"
         self.location  = "Patna, Bihar 🇮🇳"
 
