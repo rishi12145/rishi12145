@@ -1,4 +1,6 @@
 """Convert Platane contribution SVGs into growing, collision-free snake loops."""
+import os
+import random
 import re
 import sys
 from pathlib import Path
@@ -26,18 +28,72 @@ def render(cells, colors):
     ys = sorted({y for x, y in cells})
     food = {p for p in cells if cells[p] != 'ce'}
     width = xs[0] + 8
-    # Start with four segments above the calendar. Skip vertical sweeps
-    # when the current row covers all active days in a week.
+    # Both themes share the same random walk within a workflow run.
+    rng = random.Random(os.getenv("GITHUB_RUN_ID"))
     route = [(x, -8) for x in xs[3::-1]]
-    y = ys[0]
-    for x in xs:
-        route.append((x, y))
-        targets = [v for v in ys if (x, v) in food]
-        if any(v != y for v in targets):
-            sweep = ys if y == ys[0] else ys[::-1]
-            route.extend((x, v) for v in sweep[1:])
-            y = sweep[-1]
+    walk = random_walk(len(xs), len(ys), rng)
+    points = [(xs[0] - 16*x, ys[0] + 16*y) for x,y in walk]
+    # Cut across empty detours, without ever skipping a green square.
+    index = {p: i for i,p in enumerate(points)}
+    remaining = set(food)
+    i = 0
+    while i < len(points):
+        x,y = points[i]
+        route.append((x,y))
+        remaining.discard((x,y))
+        if not remaining and food:
+            break
+        next_i = i + 1
+        for neighbor in [(x+16,y), (x-16,y), (x,y+16), (x,y-16)]:
+            j = index.get(neighbor, -1)
+            if j > next_i and not food.intersection(points[i+1:j]):
+                next_i = j
+        i = next_i
     return animate(route, cells, colors, food, width)
+
+
+def random_walk(cols, rows, rng):
+    """Merge 2x2 loops along a random spanning tree to avoid trapping the tail."""
+    # Pad odd dimensions with a lane in the outside margin.
+    blocks = [(x,y) for x in range(0,cols,2) for y in range(0,rows,2)]
+    links = {}
+
+    def connect(a,b):
+        links.setdefault(a, set()).add(b)
+        links.setdefault(b, set()).add(a)
+
+    for x,y in blocks:
+        loop = [(x,y), (x+1,y), (x+1,y+1), (x,y+1)]
+        for a,b in zip(loop, loop[1:]+loop[:1]):
+            connect(a,b)
+
+    # Replace two facing edges with a pair of bridges between loops.
+    unseen = set(blocks) - {(0,0)}
+    stack = [(0,0)]
+    while stack:
+        x,y = stack[-1]
+        options = [(dx,dy) for dx,dy in [(1,0),(-1,0),(0,1),(0,-1)]
+                   if (x+2*dx,y+2*dy) in unseen]
+        if not options:
+            stack.pop()
+            continue
+        dx,dy = rng.choice(options)
+        target = (x+2*dx,y+2*dy)
+        stack.append(target)
+        unseen.remove(target)
+        a = (x+max(dx,0), y+max(dy,0))
+        b = (a[0]+abs(dy), a[1]+abs(dx))
+        c,d = (a[0]+dx,a[1]+dy), (b[0]+dx,b[1]+dy)
+        for u,v in [(a,b),(c,d)]:
+            links[u].remove(v)
+            links[v].remove(u)
+        connect(a,c)
+        connect(b,d)
+
+    path = [(0,0), rng.choice(sorted(links[0,0]))]
+    while len(path) < len(links):
+        path.append(next(iter(links[path[-1]] - {path[-2]})))
+    return path
 
 
 def animate(route, cells, colors, food, width):
@@ -78,7 +134,7 @@ def animate(route, cells, colors, food, width):
     for (x, y), level in cells.items():
         art.append(f'<rect x="{x-6}" y="{y-6}" width="12" height="12" rx="3" fill="{colors["ce"]}"/>')
     progress = [(0, 'scaleX(0)')]
-    jaw, joy, pop = [(0, 0)], [(0, 0)], [(0, 'scale(1)')]
+    sparkles = [(0, 0)]
     for k, ((x, y), t) in enumerate(bites.items(), 1):
         color = colors[cells[x, y]]
         shrink = motion(f'food{k}', 'transform', [(0,'scale(1)'), (t-130,'scale(1)'),
@@ -86,10 +142,7 @@ def animate(route, cells, colors, food, width):
         tile = f'<rect x="-6" y="-6" width="12" height="12" rx="3" fill="{color}"/>'
         art.append(f'<g transform="translate({x} {y})">{group(shrink, tile)}</g>')
         progress.append((t, f'scaleX({k/len(food):.6f})'))
-        jaw.extend([(t-135,0), (t-85,1), (t,1), (t+35,0)])
-        joy.extend([(t+15,0), (t+45,1), (t+165,1), (t+210,0)])
-        pop.extend([(t-120,'scale(1)'), (t-35,'scale(.94,1.08)'),
-                    (t+45,'scale(1.17,.96)'), (t+115,'scale(1.04,1.1)'), (t+195,'scale(1)')])
+        sparkles.extend([(t+15,0), (t+45,1), (t+165,1), (t+210,0)])
 
     bar = motion('score','transform',progress,'steps(1,end)')
     art.append(f'<rect y="144" width="{width}" height="7" rx="3.5" fill="{colors["ce"]}"/>')
@@ -115,32 +168,18 @@ def animate(route, cells, colors, food, width):
 
     travel = motion('travel', 'transform', [
         (t, f'translate({route[b][0]}px,{route[b][1]}px)') for t,a,b in frames])
-    def expression(name, keys, shapes, inverse=False):
-        return group(motion(name, 'opacity', [(t, 1-v if inverse else v) for t,v in keys]), shapes)
 
     face = """<rect x="-15" y="-13" width="30" height="26" rx="12" fill="url(#plum)" stroke="#54239b" stroke-width="1.5"/>
     <ellipse cy="6" rx="11" ry="6" fill="#ffddbe"/>
     <path d="M-10 -8Q-7 -11 -3 -10" fill="none" stroke="#ebd7ff" stroke-width="2" stroke-linecap="round"/>
     <g fill="#ff91bb"><ellipse cx="-10" cy="3" rx="3" ry="1.8"/><ellipse cx="10" cy="3" rx="3" ry="1.8"/></g>"""
-    eyes = ''.join(f'<g transform="translate({x} -3)"><ellipse rx="4.5" ry="5" fill="white"/>'
-                   '<circle cy=".6" r="3.1" fill="#24123e"/><circle cx="-1" cy="-.6" r="1.15" fill="white"/></g>'
-                   for x in (-6,6))
-    face += expression('eyes', joy, eyes, True)
-    face += expression('delight', joy, '<path d="M-10 -2Q-6 -9 -2 -2M2 -2Q6 -9 10 -2" fill="none" stroke="#281344" stroke-width="2.6" stroke-linecap="round"/>')
-    face += expression('smile', jaw, '<path d="M-5 4Q0 11 5 4" fill="none" stroke="#351446" stroke-width="2" stroke-linecap="round"/>', True)
-    face += expression('bite', jaw, '<ellipse cy="6" rx="6" ry="5" fill="#391335"/><ellipse cy="8" rx="4" ry="2" fill="#ff6596"/>')
-    flick = [(0, 0)]
-    for t in range(0, duration - 300, 100):
-        if (not flick[-1][0] or t - flick[-1][0] > 1400) and all(abs(t + 120 - bite) > 305 for bite in bites.values()):
-            flick.extend([(t, 0), (t+65, 1), (t+135, .55), (t+190, 1), (t+265, 0)])
-    tongue = ('<path d="M0 8V16M-3 20L0 16 3 20" fill="none" '
-              'stroke="#fa4777" stroke-width="2.3" stroke-linecap="round"/>')
-    face += group(motion('flick', 'transform', [(t, f'scaleY({v})') for t,v in flick]), tongue)
+    face += '<path d="M-10 -2Q-6 -9 -2 -2M2 -2Q6 -9 10 -2" fill="none" stroke="#281344" stroke-width="2.6" stroke-linecap="round"/>'
+    face += '<path d="M-5 4Q0 11 5 4" fill="none" stroke="#351446" stroke-width="2" stroke-linecap="round"/>'
     stars = ''.join(f'<path transform="translate({x} {y})" d="M0 -6L1.6 -1.6 6 0 1.6 1.6 0 6 -1.6 1.6 -6 0 -1.6 -1.6Z" fill="#ffda48" stroke="#ec9226" stroke-width=".8"/>'
                     for x,y in [(-20,-12),(19,-9)])
-    face = group(motion('chomp','transform',pop),face) + expression('sparkle',joy,stars)
+    face += group(motion('sparkle','opacity',sparkles), stars)
     art.append(group(travel,face))
-    return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="-24 -36 {width+48} 198" width="{width+48}" height="198">
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="-36 -36 {width+72} 198" width="{width+72}" height="198">
 <desc>Happy snake grows one segment per active contribution day.</desc>
 <defs>
 <linearGradient id="plum" x2="0" y2="1"><stop stop-color="#ce94ff"/><stop offset="1" stop-color="#853deb"/></linearGradient>
